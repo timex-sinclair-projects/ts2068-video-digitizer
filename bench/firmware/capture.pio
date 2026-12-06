@@ -1,34 +1,45 @@
 ; Capture one field of 8-bit 4:2:2 video from a TVP5150 with discrete syncs.
 ;
 ; IN base = YOUT0; the pins after the data bus are, relative to it:
-;   8 AVID   9 PCLK   10 VSYNC
+;   8 HSYNC   9 PCLK   10 VSYNC
 ; (PCLK on an odd GPIO so a PWM slice can count it for the 'probe' command.)
 ; Polarities are normalised by the CPU with GPIO input overrides, so here
-; AVID and VSYNC are active high and data is sampled just after PCLK rises.
+; HSYNC and VSYNC are active high and data is sampled just after PCLK rises.
+;
+; The module brings out HSYNC, not AVID, so each line starts at the leading
+; edge of horizontal sync and the state machine counts SKIP pixel-clock bytes
+; (the sync pulse and back porch) before keeping BYTES bytes. HSYNC runs on
+; every line, blanking included, so the first line kept is the first one after
+; the vertical sync edge.
 ;
 ; The CPU puts two words in the TX FIFO before starting the state machine:
-;   lines - 1, then bytes per line - 1 (1439 for 720 pixels).
-; Bytes are autopushed 4 at a time (shift right: first byte in bits 7:0)
-; and DMA moves them to the field buffer.
+;   SKIP - 1 (SKIP >= 1), then BYTES - 1.
+; The machine then captures lines until the CPU stops it: DMA counts the words.
+; Bytes are autopushed 4 at a time (shift right: first byte in bits 7:0).
+; Keep SKIP + BYTES under the 1716 bytes of an NTSC line, less the sync pulse,
+; or the next line's HSYNC edge is missed and every other line is lost.
 
 .program capture
     pull block
-    out y, 32           ; Y = lines - 1
-    pull block          ; OSR = bytes per line - 1, kept for every line
+    mov y, osr          ; Y = SKIP - 1, kept for every line
+    pull block          ; OSR = BYTES - 1, kept for every line
     wait 0 pin 10       ; a fresh vertical sync
     wait 1 pin 10
 line:
-    mov x, osr
-    wait 0 pin 8        ; AVID rising edge: start of active video
+    wait 0 pin 8        ; HSYNC leading edge
     wait 1 pin 8
+    mov x, y
+skip:
+    wait 0 pin 9        ; count PCLK through sync and back porch
+    wait 1 pin 9
+    jmp x-- skip
+    mov x, osr
 byte:
     wait 0 pin 9        ; PCLK
     wait 1 pin 9
     in pins, 8
     jmp x-- byte
-    jmp y-- line
-done:
-    jmp done
+    jmp line
 
 % c-sdk {
 static inline void capture_program_init(PIO pio, uint sm, uint offset, uint base_pin) {

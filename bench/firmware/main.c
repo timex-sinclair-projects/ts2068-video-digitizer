@@ -1,15 +1,19 @@
 // TS-2068 video digitizer: bench prototype firmware.
 //
-// A Raspberry Pi Pico 2 and a TVP5150AM1 breakout. Grabs one NTSC field
-// (8-bit 4:2:2, discrete syncs) with PIO + DMA and sends it over USB serial
-// to bench/host/grab.py. A small command shell reads and writes the
-// decoder's registers so its setup can be tuned at the bench.
+// A Raspberry Pi Pico 2 and a TVP5150 module with the 20-pin camera-style
+// header (D0-D7, PCLK, HS, VS, FID, I2C). Grabs one NTSC field (8-bit 4:2:2,
+// discrete syncs) with PIO + DMA and sends it over USB serial to
+// bench/host/grab.py. A small command shell reads and writes the decoder's
+// registers so its setup can be tuned at the bench.
 //
 // Wiring (see bench/README.md):
-//   GP2..GP9  YOUT0..YOUT7      GP10 AVID     GP11 PCLK (SCLK)
-//   GP12 VSYNC                  GP13 FID
-//   GP16 SDA  GP17 SCL (I2C0)   GP18 RESETB   GP19 PDN
+//   GP2..GP9  D0..D7            GP10 HS       GP11 PCLK
+//   GP12 VS                     GP13 FID
+//   GP16 SDA  GP17 SCL (I2C0)   GP18 RESETB, GP19 PDN (only if the board has them)
 //   GP15 capture button to GND  GP25 on-board LED
+//
+// The module has no AVID pin, so each line is found from the HS edge plus a
+// count of pixel clocks (the 'hs' setting); see capture.pio.
 //
 // Register values follow the Linux tvp5150 driver's parallel-bus setup.
 
@@ -26,7 +30,7 @@
 #include "capture.pio.h"
 
 #define PIN_Y0      2
-#define PIN_AVID    10
+#define PIN_HS      10
 #define PIN_PCLK    11
 #define PIN_VSYNC   12
 #define PIN_FID     13
@@ -39,11 +43,16 @@
 
 #define BYTES_PER_LINE 1440         // 720 pixels of Cb Y Cr Y
 #define MAX_LINES      262
+#define BUF_BYTES      (MAX_LINES * BYTES_PER_LINE)
+#define LINE_TOTAL     1716         // NTSC line at 27 MHz: 858 pixels x 2
+#define WIDE_SKIP      120          // 'cap wide': most of the line, blanking included
+#define WIDE_BYTES     1584
 #define SYS_KHZ        200000       // PIO needs a few cycles per 27 MHz PCLK
 
-static uint8_t field[MAX_LINES * BYTES_PER_LINE] __attribute__((aligned(4)));
+static uint8_t field[BUF_BYTES] __attribute__((aligned(4)));
 static uint8_t tvp_addr;            // 7-bit I2C address, 0x5C or 0x5D
-static bool inv_pclk, inv_avid, inv_vsync;
+static bool inv_pclk, inv_hs, inv_vsync;
+static uint hs_skip = 244;          // HS leading edge to first active byte: a first guess, set with 'hs N'
 
 // ---- I2C ----------------------------------------------------------------
 
@@ -105,13 +114,13 @@ static int dma_ch;
 
 static void apply_polarity(void) {
     gpio_set_inover(PIN_PCLK,  inv_pclk  ? GPIO_OVERRIDE_INVERT : GPIO_OVERRIDE_NORMAL);
-    gpio_set_inover(PIN_AVID,  inv_avid  ? GPIO_OVERRIDE_INVERT : GPIO_OVERRIDE_NORMAL);
+    gpio_set_inover(PIN_HS,    inv_hs    ? GPIO_OVERRIDE_INVERT : GPIO_OVERRIDE_NORMAL);
     gpio_set_inover(PIN_VSYNC, inv_vsync ? GPIO_OVERRIDE_INVERT : GPIO_OVERRIDE_NORMAL);
 }
 
-// Returns bytes captured: lines*BYTES_PER_LINE when complete, less on timeout.
-static uint32_t capture(uint lines, int *fid) {
-    uint32_t words = lines * BYTES_PER_LINE / 4;
+// Returns bytes captured: lines*bpl when complete, less on timeout.
+static uint32_t capture(uint lines, uint skip, uint bpl, int *fid) {
+    uint32_t words = lines * bpl / 4;
     pio_sm_set_enabled(pio, sm, false);
     pio_sm_clear_fifos(pio, sm);
     pio_sm_restart(pio, sm);
@@ -124,8 +133,8 @@ static uint32_t capture(uint lines, int *fid) {
     channel_config_set_dreq(&c, pio_get_dreq(pio, sm, false));
     dma_channel_configure(dma_ch, &c, field, &pio->rxf[sm], words, true);
 
-    pio_sm_put(pio, sm, lines - 1);
-    pio_sm_put(pio, sm, BYTES_PER_LINE - 1);
+    pio_sm_put(pio, sm, skip - 1);
+    pio_sm_put(pio, sm, bpl - 1);
     pio_sm_set_enabled(pio, sm, true);
 
     absolute_time_t until = make_timeout_time_ms(250);     // about 15 fields
@@ -156,16 +165,16 @@ static void probe(void) {
     apply_polarity();
 
     // Sync edges, counted by polling for 100 ms
-    uint32_t n_avid = 0, n_vsync = 0, n_fid = 0;
-    bool a = gpio_get(PIN_AVID), v = gpio_get(PIN_VSYNC), f = gpio_get(PIN_FID);
+    uint32_t n_hs = 0, n_vsync = 0, n_fid = 0;
+    bool a = gpio_get(PIN_HS), v = gpio_get(PIN_VSYNC), f = gpio_get(PIN_FID);
     absolute_time_t until = make_timeout_time_ms(100);
     while (!time_reached(until)) {
-        bool a2 = gpio_get(PIN_AVID), v2 = gpio_get(PIN_VSYNC), f2 = gpio_get(PIN_FID);
-        n_avid += a2 && !a; n_vsync += v2 && !v; n_fid += f2 != f;
+        bool a2 = gpio_get(PIN_HS), v2 = gpio_get(PIN_VSYNC), f2 = gpio_get(PIN_FID);
+        n_hs += a2 && !a; n_vsync += v2 && !v; n_fid += f2 != f;
         a = a2; v = v2; f = f2;
     }
     printf("PCLK  %lu.%03lu MHz (expect 27.000)\n", pclk / 1000, pclk % 1000);
-    printf("AVID  %lu Hz (expect ~15734 lines/s)\n", n_avid * 10);
+    printf("HS    %lu Hz (expect ~15734 lines/s)\n", n_hs * 10);
     printf("VSYNC %lu Hz (expect ~60)\n", n_vsync * 10);
     printf("FID   %lu changes/s (expect ~60)\n", n_fid * 10);
 }
@@ -179,12 +188,13 @@ static void status(void) {
     static const char *std[16] = { [1]="NTSC", [3]="PAL", [5]="PAL-M", [7]="PAL-N", [9]="NTSC-4.43", [11]="SECAM" };
     printf("status 88..8C: %02X %02X %02X %02X %02X  lines/frame %d  standard %s\n",
         s[0], s[1], s[2], s[3], s[4], lc, std[s[4] & 15] ? std[s[4] & 15] : "none/unknown");
-    printf("polarity: pclk %s avid %s vsync %s\n", inv_pclk?"inverted":"normal", inv_avid?"inverted":"normal", inv_vsync?"inverted":"normal");
+    printf("polarity: pclk %s hs %s vs %s   hs skip %u bytes\n", inv_pclk?"inverted":"normal", inv_hs?"inverted":"normal", inv_vsync?"inverted":"normal", hs_skip);
 }
 
 static void help(void) {
-    puts("id | st | probe | r RR | w RR VV | in comp|comp2|svideo\n"
-         "pol pclk|avid|vsync (toggle) | cap [lines] (binary field) | init");
+    puts("id | st | probe | r RR | w RR VV | in comp|comp2|svideo | init\n"
+         "pol pclk|hs|vs (toggle) | hs N (bytes from HS edge to active video)\n"
+         "cap [lines] (binary field, 1440 bytes a line) | cap wide [lines] (1584 bytes from HS+120)");
 }
 
 static void command(char *line) {
@@ -206,21 +216,32 @@ static void command(char *line) {
     }
     else if (!strcmp(cmd, "pol") && a1) {
         if (!strcmp(a1, "pclk")) inv_pclk = !inv_pclk;
-        else if (!strcmp(a1, "avid")) inv_avid = !inv_avid;
-        else if (!strcmp(a1, "vsync")) inv_vsync = !inv_vsync;
+        else if (!strcmp(a1, "hs")) inv_hs = !inv_hs;
+        else if (!strcmp(a1, "vs") || !strcmp(a1, "vsync")) inv_vsync = !inv_vsync;
         apply_polarity(); status();
     }
+    else if (!strcmp(cmd, "hs") && a1) {
+        uint v = atoi(a1);
+        if (v >= 1 && v + BYTES_PER_LINE <= LINE_TOTAL - 32) hs_skip = v;
+        else printf("ERR hs must be 1..%u\n", LINE_TOTAL - 32 - BYTES_PER_LINE);
+        status();
+    }
     else if (!strcmp(cmd, "cap")) {
-        uint lines = a1 ? atoi(a1) : 244;
-        if (lines < 1 || lines > MAX_LINES) lines = 244;
+        bool wide = a1 && !strcmp(a1, "wide");
+        if (wide) a1 = a2;
+        uint skip = wide ? WIDE_SKIP : hs_skip, bpl = wide ? WIDE_BYTES : BYTES_PER_LINE;
+        uint maxl = BUF_BYTES / bpl;
+        if (maxl > MAX_LINES) maxl = MAX_LINES;
+        uint lines = a1 ? atoi(a1) : maxl;
+        if (lines < 1 || lines > maxl) lines = maxl;
         int fid;
         gpio_put(PIN_LED, 1);
-        uint32_t got = capture(lines, &fid);
+        uint32_t got = capture(lines, skip, bpl, &fid);
         gpio_put(PIN_LED, 0);
-        // Header, then exactly lines*1440 bytes (the unfilled part is zero), then END
-        if (got < lines * BYTES_PER_LINE) memset(field + got, 0, lines * BYTES_PER_LINE - got);
-        printf("FIELD %u %u %d %lu\n", lines, BYTES_PER_LINE, fid, got);
-        fwrite(field, 1, lines * BYTES_PER_LINE, stdout);
+        // Header, then exactly lines*bpl bytes (the unfilled part is zero), then END
+        if (got < lines * bpl) memset(field + got, 0, lines * bpl - got);
+        printf("FIELD %u %u %d %lu %u\n", lines, bpl, fid, got, skip);
+        fwrite(field, 1, lines * bpl, stdout);
         printf("\nEND\n");
         fflush(stdout);
     }
