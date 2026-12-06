@@ -11,7 +11,7 @@ Phase 1, understanding the original, is done:
 - [SPEC.md](SPEC.md) documents the port-0 hardware protocol, the Videotex master-file format, every greyscale setting, the filter, the overlay, the Video 3-D renderer, and the "inverted levels" disagreement between Eye By Night and Videotex.
 - [`re/`](re/) holds the disassembly, reference models in Python (`videotex.py`, `video3d.py`), and scripts that run the original machine code in ZEsarUX to check the models. The models match the original pixel for pixel.
 
-Next: the hardware design (NTSC decoder + RP2350 on the expansion bus, port-0 legacy mode, native frame-grab mode) and the new driver software.
+Phase 2, the hardware design, has a first draft: [HARDWARE.md](HARDWARE.md). It's an expansion-bus card with an RP2350B and a TVP5150AM1 NTSC decoder, composite, S-Video and loop-through jacks, microSD plus a USB drive, 8 MB PSRAM and a capture button. It has two modes: a virtual 1987 board on port 0, and fast native ports. The next step is a bench prototype from modules (Pico 2 + TVP5150 breakout) to prove the 27 MHz capture, then the ZEsarUX model of the legacy port.
 
 ## Original software
 
