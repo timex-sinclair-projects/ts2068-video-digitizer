@@ -270,7 +270,7 @@ There are about 18 Extended parts, each with a JLCPCB loading fee. The three thr
 
 ## 12. Order of work
 
-1. **Bench prototype from modules:** a Pico 2 plus a TVP5150 breakout board. This proves the 27 MHz PIO capture, I2C setup and luma quality from a real NTSC camera, and gives sample fields for everything else.
+1. **Bench prototype from modules:** a Pico 2 plus a TVP5150 breakout board. This proves the 27 MHz PIO capture, I2C setup and luma quality from a real NTSC camera, and gives sample fields for everything else. Firmware, host tool and bring-up steps are in [bench/](bench/README.md); it builds, and is waiting for hardware.
 2. **ZEsarUX virtual board:** port 0 legacy mode. Done with still pictures (§3); next, drive it from the prototype's sample fields.
 3. **Native-mode firmware spec:** register map, commands, file formats.
 4. **KiCad capture and layout** with the Megabank pipeline, then DRC/ERC, JLCPCB pricing and order.

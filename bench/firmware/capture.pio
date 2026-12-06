@@ -1,0 +1,43 @@
+; Capture one field of 8-bit 4:2:2 video from a TVP5150 with discrete syncs.
+;
+; IN base = YOUT0; the pins after the data bus are, relative to it:
+;   8 AVID   9 PCLK   10 VSYNC
+; (PCLK on an odd GPIO so a PWM slice can count it for the 'probe' command.)
+; Polarities are normalised by the CPU with GPIO input overrides, so here
+; AVID and VSYNC are active high and data is sampled just after PCLK rises.
+;
+; The CPU puts two words in the TX FIFO before starting the state machine:
+;   lines - 1, then bytes per line - 1 (1439 for 720 pixels).
+; Bytes are autopushed 4 at a time (shift right: first byte in bits 7:0)
+; and DMA moves them to the field buffer.
+
+.program capture
+    pull block
+    out y, 32           ; Y = lines - 1
+    pull block          ; OSR = bytes per line - 1, kept for every line
+    wait 0 pin 10       ; a fresh vertical sync
+    wait 1 pin 10
+line:
+    mov x, osr
+    wait 0 pin 8        ; AVID rising edge: start of active video
+    wait 1 pin 8
+byte:
+    wait 0 pin 9        ; PCLK
+    wait 1 pin 9
+    in pins, 8
+    jmp x-- byte
+    jmp y-- line
+done:
+    jmp done
+
+% c-sdk {
+static inline void capture_program_init(PIO pio, uint sm, uint offset, uint base_pin) {
+    pio_sm_config c = capture_program_get_default_config(offset);
+    sm_config_set_in_pins(&c, base_pin);
+    sm_config_set_in_shift(&c, true, true, 32);     // shift right, autopush at 32 bits
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_NONE);
+    for (uint i = 0; i < 11; i++) pio_gpio_init(pio, base_pin + i);
+    pio_sm_set_consecutive_pindirs(pio, sm, base_pin, 11, false);
+    pio_sm_init(pio, sm, offset, &c);
+}
+%}

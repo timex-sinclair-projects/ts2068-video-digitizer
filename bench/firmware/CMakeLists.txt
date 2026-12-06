@@ -1,0 +1,15 @@
+cmake_minimum_required(VERSION 3.13)
+set(PICO_BOARD pico2 CACHE STRING "Board")
+include(pico_sdk_import.cmake)
+project(digibench C CXX ASM)
+set(CMAKE_C_STANDARD 11)
+pico_sdk_init()
+
+add_executable(digibench main.c)
+pico_generate_pio_header(digibench ${CMAKE_CURRENT_LIST_DIR}/capture.pio)
+target_link_libraries(digibench pico_stdlib hardware_pio hardware_dma hardware_i2c hardware_clocks hardware_vreg hardware_pwm)
+# Raw binary over USB: no \n -> \r\n translation
+target_compile_definitions(digibench PRIVATE PICO_STDIO_DEFAULT_CRLF=0 PICO_STDIO_USB_CONNECT_WAIT_TIMEOUT_MS=0)
+pico_enable_stdio_usb(digibench 1)
+pico_enable_stdio_uart(digibench 0)
+pico_add_extra_outputs(digibench)
