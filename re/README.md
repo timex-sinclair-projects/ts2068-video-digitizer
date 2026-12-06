@@ -4,6 +4,7 @@
 - `asm/` z80dasm output (vdtext_code.asm starts after the 384-byte row table)
 - `py/videotex.py`, `py/video3d.py` verified reference models (see ../SPEC.md)
 - `py/emu.py`, `py/run3d.py`, `py/check_glev.py` drive headless ZEsarUX (TS2068) through its remote protocol to run the original code and read screen memory back
+- `py/legacy_scan.py` and `py/legacy_check.py` run the original scan routines against the virtual digitizer in the zesarux-tspico fork (set `ZESARUX` to its binary) and check every pixel; evidence goes to `out/legacy/`
 - `out/` renders and emulator screen dumps
 
 Re-check all 13 Videotex settings:  for s in $(seq 0 12); do python3 py/check_glev.py $s & done; wait

@@ -99,11 +99,19 @@ The card does not replay a captured stream. It **runs the original board's timin
 
 - `code` is the last OUT bits 0–2.
 - `threshold[0..7]` is a register table. It has presets for *ascending*, *descending* and *bit-swapped 0↔2*, so both Eye By Night and Videotex work ([SPEC.md §3](SPEC.md#3-the-inverted-levels-question)), plus a brightness offset that stands in for the old BRIGHT knob.
-- `x = x0 + (fields since the last bit-3 reset) × stretch`, standing in for the LM556 timer and the STRETCH knob. By default, Videotex's skip of 95 fields lands on the left edge of active video, and 256 columns cover the full 720-sample active line (stretch ≈ 2.81 samples per field).
+- `x = x0 + (fields since the last bit-3 reset) × stretch`, standing in for the LM556 timer and the STRETCH knob. Videotex skips 95 vsyncs and then waits for one more before its first column, so its column *k* samples the (96 + *k*)th field after the reset. By default x0 puts that first column at the left edge of active video, and 256 columns cover the full 720-sample active line (stretch 2.8125 samples per field). Eye By Night skips 100, so it frames the picture 5 columns further right.
 
 **Which frame:** by default the card **freezes the field at the bit-3 reset that starts a capture**. That gives a clean picture even from a moving camera, and the four Videotex scans match exactly instead of drifting. A *live* setting samples the field as it arrives, the way the 1987 board did. The capture button also freezes.
 
-**Emulator first.** The same virtual-board model will be added to ZEsarUX ([zesarux-tspico](https://github.com/timex-sinclair-projects/zesarux-tspico)), so the timing above can be proven against the unmodified 1989 software before any hardware exists. The `re/py/emu.py` harness is already set up to drive it.
+**Proven in the emulator.** This model is in ZEsarUX ([zesarux-tspico](https://github.com/timex-sinclair-projects/zesarux-tspico), branch `digitizer-legacy`, `DIGITIZER.md`), fed a still picture. `re/py/legacy_check.py` runs the unmodified 1989 code against it and compares every pixel with the Python models:
+
+- Videotex: all four capture scans and the merged master have 0 differences. A picture made from the sample capture JEFF01 comes back as JEFF01 exactly.
+- Eye By Night: a single scan has 0 differences, framed 5 columns right and 11 lines up from Videotex by its own constants (100 fields, vsync delay 150). The 8-level menu B scan also has 0 differences with either ladder order.
+- Videotex's first screen row is field line 55 (vsync at lines 0–2, then its 3.4 ms delay). The emulator uses that as the default picture top, so a 256 × 192 picture comes through Videotex pixel for pixel. On the card, the same numbers set where the decoder's field lands.
+
+![Emulator proof](docs/img/legacy-emulator-proof.png)
+
+*Top: Eye By Night menu B on a grey ramp. On the left the ladder runs as in the schematic and the picture goes almost black: the "inverted levels". On the right the ladder is reversed and the ramp is correct. Bottom: the Videotex master from four scans, identical to JEFF01; an Eye By Night single scan, with its own framing (the black band is above the picture).*
 
 ## 4. Native mode (outline; the full register map belongs in the firmware spec)
 
@@ -258,12 +266,12 @@ There are about 18 Extended parts, each with a JLCPCB loading fee. The three thr
 5. Will address and control lines straight to GPIO (no buffers) behave on the TS2068_Extender's longer traces?
 6. Sourcing for the RCA and mini-DIN jacks, and whether JLCPCB's through-hole assembly is worth it for three jacks.
 7. Do the native ports 7Bh/7Fh clash with anything in a full port map, including the LarKen, AERCO and Zebra disk interfaces and the PicoVideo PLD?
-8. Legacy timing (§3) is derived from the code. Prove it in ZEsarUX before hardware.
+8. ~~Legacy timing (§3) is derived from the code. Prove it in ZEsarUX before hardware.~~ Done: see §3, 0 pixel differences in both programs. What's left is the board's real strobe and vsync widths, which only a bench prototype or a surviving board can show.
 
 ## 12. Order of work
 
 1. **Bench prototype from modules:** a Pico 2 plus a TVP5150 breakout board. This proves the 27 MHz PIO capture, I2C setup and luma quality from a real NTSC camera, and gives sample fields for everything else.
-2. **ZEsarUX virtual board:** port 0 legacy mode driven from those sample fields. Eye By Night and Videotex should capture unmodified.
+2. **ZEsarUX virtual board:** port 0 legacy mode. Done with still pictures (§3); next, drive it from the prototype's sample fields.
 3. **Native-mode firmware spec:** register map, commands, file formats.
 4. **KiCad capture and layout** with the Megabank pipeline, then DRC/ERC, JLCPCB pricing and order.
 5. Bring-up on a 2068, then a 2068 software driver for native mode.
