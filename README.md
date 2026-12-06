@@ -15,4 +15,8 @@ Next: the hardware design (NTSC decoder + RP2350 on the expansion bus, port-0 le
 
 ## Original software
 
-`re/bin/` contains the programs and sample captures from the Larken disk archived at [timexsinclair.com](https://timexsinclair.com/). They remain the work of their authors. They are included here so the analysis can be reproduced.
+`re/bin/` contains the programs and sample captures from the Larken disk archived at [timexsinclair.com](https://timexsinclair.com/). They remain the work of their authors (Eric Michaud, John McMichael, Robert Shade, SMUG) and are included so the analysis can be reproduced.
+
+## License
+
+The code and documentation in this repository are released under the [MIT License](LICENSE). This does not cover the original 1987–89 programs and sample captures in `re/bin/`, which belong to their authors.
