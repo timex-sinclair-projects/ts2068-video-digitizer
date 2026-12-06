@@ -1,0 +1,3 @@
+code1: start 0xf800 end 0xfb8f type code
+glev_tbl: start 0xfbc9 end 0xfbf0 type bytedata
+tail: start 0xfbf0 end 0xfcd2 type code
